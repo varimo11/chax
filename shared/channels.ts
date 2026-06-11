@@ -3,6 +3,12 @@
 // ("https://www.twitch.tv/xqc?si=abc", "kick.com/sxb", "x.com/@handle").
 
 export function normalizeChannel(raw: string): string {
+  // X broadcast references are case-sensitive base62 and must survive intact so
+  // the XAdapter can attempt live Periscope chat — pass them through untouched.
+  // (see docs/x-broadcast-chat.md). Everything else is lowercased/stripped below.
+  const broadcast = raw.match(/i\/broadcasts\/([A-Za-z0-9]+)/)
+  if (broadcast) return `i/broadcasts/${broadcast[1]}`
+
   let s = raw.trim().replace(/^[@#]/, '')
   s = s.replace(/^https?:\/\//i, '').replace(/^www\./i, '')
   s = s.split('?')[0].split('#')[0]

@@ -412,16 +412,181 @@ const X_LINES = [
 
 const X_POLL_MS = 12_000 // recent-search rate budget: ~1 request / 12s per handle
 
+/* ── live: X broadcast (Periscope) chat ──
+ * Full flow + gotchas documented in docs/x-broadcast-chat.md.
+ * Endpoints/headers mirror the maintained reference badlogic/twitter-broadcast-chat. */
+
+// public X web bearer (same token x.com's own web client ships) — read-only, no account
+const X_WEB_BEARER =
+  'AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA'
+
+function xApiHeaders(guestToken?: string): Record<string, string> {
+  return {
+    authorization: `Bearer ${X_WEB_BEARER}`,
+    accept: 'application/json, text/plain, */*',
+    'user-agent': BROWSER_UA,
+    'x-twitter-active-user': 'yes',
+    'x-twitter-client-language': 'en',
+    ...(guestToken ? { 'x-guest-token': guestToken } : {}),
+  }
+}
+
+// pull a broadcast id out of a full URL (case-sensitive — must not be lowercased)
+export function extractBroadcastId(input: string): string | null {
+  const m = input.match(/i\/broadcasts\/([A-Za-z0-9]+)/)
+  if (m) return m[1]
+  // a bare 13-char base62 token is also accepted as a direct broadcast id
+  if (/^[A-Za-z0-9]{12,16}$/.test(input) && /[A-Z]/.test(input) && /[a-z]/.test(input)) return input
+  return null
+}
+
+interface BroadcastChat {
+  broadcastId: string
+  title?: string
+  endpoint: string
+  accessToken: string
+}
+
+async function bootstrapBroadcastChat(
+  broadcastId: string,
+  step: (label: string, detail: string) => void,
+): Promise<BroadcastChat> {
+  const guest = await fetch('https://api.x.com/1.1/guest/activate.json', {
+    method: 'POST',
+    headers: xApiHeaders(),
+    signal: AbortSignal.timeout(10_000),
+  })
+    .then((r) => r.json() as Promise<{ guest_token?: string }>)
+    .then((j) => j.guest_token)
+    .catch(() => undefined)
+
+  const show = await fetchJson(
+    `https://x.com/i/api/1.1/broadcasts/show.json?ids=${encodeURIComponent(broadcastId)}`,
+    { headers: xApiHeaders(guest) },
+  )
+  const broadcast = show?.broadcasts?.[broadcastId]
+  const mediaKey: string | undefined = broadcast?.media_key
+  if (!mediaKey) throw new Error('no media_key (broadcast not found / expired)')
+  step('MEDIA KEY', `${mediaKey} (${broadcast.state ?? '?'} @${broadcast.username ?? '?'})`)
+
+  const status = await fetchJson(
+    `https://x.com/i/api/1.1/live_video_stream/status/${encodeURIComponent(mediaKey)}?client=web`,
+    { headers: xApiHeaders(guest) },
+  )
+  if (!status?.chatToken) throw new Error('no chatToken in stream status')
+  step('STATUS', `${status.source?.status ?? '?'} — chatToken present`)
+
+  const access = await fetchJson('https://proxsee-cf.pscp.tv/api/v2/accessChatPublic', {
+    method: 'POST',
+    headers: {
+      accept: '*/*',
+      origin: 'https://x.com',
+      referer: 'https://x.com/',
+      'content-type': 'application/json',
+      'user-agent': BROWSER_UA,
+      'x-periscope-user-agent': 'Twitter/m5',
+      'x-attempt': '1',
+    },
+    body: JSON.stringify({ chat_token: status.chatToken }),
+  })
+  const endpoint: string | undefined = access?.endpoint ?? access?.replay_endpoint
+  const accessToken: string | undefined = access?.access_token ?? access?.replay_access_token
+  if (!endpoint || !accessToken) throw new Error('no chat endpoint/token from accessChatPublic')
+  step('CHAT ACCESS', `endpoint ${endpoint}`)
+
+  return { broadcastId, title: broadcast.status, endpoint, accessToken }
+}
+
+async function fetchJson(url: string, init: RequestInit): Promise<any> {
+  const res = await fetch(url, { ...init, signal: AbortSignal.timeout(12_000) })
+  const text = await res.text()
+  if (!res.ok) throw new Error(`HTTP ${res.status} for ${new URL(url).pathname}`)
+  return JSON.parse(text)
+}
+
+// outer {kind:1, payload} chat frame → { username, text, timestampMs } | null
+function parseBroadcastFrame(raw: string): { username: string; text: string; ts: number } | null {
+  let outer: any
+  try { outer = JSON.parse(raw) } catch { return null }
+  if (outer?.kind !== 1 || !outer.payload) return null
+  let body: any = (() => { try { return JSON.parse(outer.payload) } catch { return null } })()?.body
+  if (typeof body === 'string') { try { body = JSON.parse(body) } catch { return null } }
+  const text = typeof body?.body === 'string' ? body.body.trim() : ''
+  if (!text) return null
+  let sender: any
+  try { sender = JSON.parse(outer.payload).sender } catch { /* ignore */ }
+  return {
+    username: body?.username || sender?.username || 'unknown',
+    text,
+    ts: typeof body?.timestamp === 'number' ? body.timestamp : Date.now(),
+  }
+}
+
 export class XAdapter extends Adapter {
   private timer: ReturnType<typeof setTimeout> | null = null
+  private ws: WebSocket | null = null
   private sinceId: string | undefined
   private up = false
 
   protected open() {
     this.up = false
-    const token = process.env.X_BEARER_TOKEN
-    if (token) this.liveLoop(token)
+    const broadcastId = extractBroadcastId(this.channel)
+    if (broadcastId) this.openBroadcast(broadcastId)
+    else if (process.env.X_BEARER_TOKEN) this.liveLoop(process.env.X_BEARER_TOKEN)
     else this.openSim()
+  }
+
+  /* ── live: X broadcast chat over the Periscope websocket ── */
+
+  private openBroadcast(broadcastId: string) {
+    const step = (label: string, detail: string) => log('x', `${label} — ${detail}`)
+    bootstrapBroadcastChat(broadcastId, step)
+      .then((chat) => {
+        if (this.closed || extractBroadcastId(this.channel) !== broadcastId) return
+        this.connectBroadcastWs(chat)
+      })
+      .catch((err: unknown) => {
+        // ANY failure → silent fallback to the sim, never break the app
+        log('x', `broadcast chat unavailable (${err instanceof Error ? err.message : err}) — falling back to demo feed`)
+        if (!this.closed) this.openSim()
+      })
+  }
+
+  private connectBroadcastWs(chat: BroadcastChat) {
+    const wsUrl = `${chat.endpoint.replace(/^http/, 'ws').replace(/\/$/, '')}/chatapi/v1/chatnow`
+    const ws = new WebSocket(wsUrl)
+    this.ws = ws
+    let firstMessage = true
+    const fellBack = () => {
+      if (this.closed || this.ws !== ws) return
+      this.ws = null
+      log('x', 'broadcast ws closed — falling back to demo feed')
+      this.openSim()
+    }
+    ws.on('open', () => {
+      log('x', `WS CONNECTED — ${wsUrl}`)
+      ws.send(JSON.stringify({ payload: JSON.stringify({ access_token: chat.accessToken }), kind: 3 }))
+      ws.send(JSON.stringify({
+        payload: JSON.stringify({ body: JSON.stringify({ room: chat.broadcastId }), kind: 1 }),
+        kind: 2,
+      }))
+      if (!this.up) { this.up = true; this.onUp() }
+    })
+    ws.on('message', (raw) => {
+      const msg = parseBroadcastFrame(raw.toString())
+      if (!msg) return
+      if (firstMessage) { firstMessage = false; log('x', `FIRST MESSAGE — @${msg.username}: ${msg.text.slice(0, 40)}`) }
+      this.emit({
+        id: nextId('x'),
+        platform: 'x',
+        channel: this.channel,
+        username: msg.username,
+        text: msg.text,
+        timestamp: msg.ts,
+      })
+    })
+    ws.on('close', fellBack)
+    ws.on('error', (err) => log('x', `broadcast ws error: ${err.message}`))
   }
 
   /* ── live: X API v2 recent search ── */
@@ -514,5 +679,11 @@ export class XAdapter extends Adapter {
   protected teardown() {
     if (this.timer) clearTimeout(this.timer)
     this.timer = null
+    if (this.ws) {
+      this.ws.removeAllListeners()
+      this.ws.on('error', () => { /* swallow late errors from a dying socket */ })
+      try { this.ws.close() } catch { /* already dead */ }
+      this.ws = null
+    }
   }
 }
