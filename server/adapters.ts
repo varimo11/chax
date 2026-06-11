@@ -467,6 +467,7 @@ async function bootstrapBroadcastChat(
   const broadcast = show?.broadcasts?.[broadcastId]
   const mediaKey: string | undefined = broadcast?.media_key
   if (!mediaKey) throw new Error('no media_key (broadcast not found / expired)')
+  const running = broadcast.state === 'RUNNING'
   step('MEDIA KEY', `${mediaKey} (${broadcast.state ?? '?'} @${broadcast.username ?? '?'})`)
 
   const status = await fetchJson(
@@ -489,9 +490,15 @@ async function bootstrapBroadcastChat(
     },
     body: JSON.stringify({ chat_token: status.chatToken }),
   })
-  const endpoint: string | undefined = access?.endpoint ?? access?.replay_endpoint
+  let endpoint: string | undefined = access?.endpoint ?? access?.replay_endpoint
   const accessToken: string | undefined = access?.access_token ?? access?.replay_access_token
   if (!endpoint || !accessToken) throw new Error('no chat endpoint/token from accessChatPublic')
+  // accessChatPublic intermittently hands back the replay host (which has no live
+  // `chatnow` socket → 404) even for a RUNNING broadcast. Swap to the live
+  // ancillary host so the websocket connects reliably. (see docs)
+  if (running && endpoint.includes('chatman-replay')) {
+    endpoint = endpoint.replace('chatman-replay', 'prod-chatman-ancillary')
+  }
   step('CHAT ACCESS', `endpoint ${endpoint}`)
 
   return { broadcastId, title: broadcast.status, endpoint, accessToken }

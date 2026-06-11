@@ -84,19 +84,39 @@ no text) — ignored.
 `XAdapter` logs each step so a failure is diagnosable:
 `MEDIA KEY → STATUS → CHAT ACCESS → WS CONNECTED → FIRST MESSAGE`.
 
+## Endpoint instability (important)
+
+`accessChatPublic` is **non-deterministic**: for the *same* RUNNING broadcast it
+sometimes returns the live host `prod-chatman-ancillary-{region}.pscp.tv` (WS
+connects) and sometimes the replay host `chatman-replay-{region}.pscp.tv` (WS
+`chatnow` → **404**). The adapter compensates: if the broadcast state is `RUNNING`
+but the endpoint is a `chatman-replay` host, it rewrites it to
+`prod-chatman-ancillary`. The `prod-chatman-{region}` (non-ancillary) host does not
+resolve in DNS — do not use it.
+
 ## Verified state (2026-06-11)
 
-- Steps 1–4 confirmed working against live + ended broadcasts (SpaceX, NBA, Raiders,
-  Alibaba), fully anonymous. `chatToken` and a chat `endpoint`/`access_token` returned
-  every time.
+- Steps 1–4 confirmed against live + ended broadcasts (SpaceX, NBA, Raiders, Alibaba,
+  @modernmarket_), anonymous + guest-token. `chatToken` and a chat
+  `endpoint`/`access_token` return every time. `should_verify_signature: false`
+  (no request signing needed for public read-only chat).
+- **Live WS connection CONFIRMED**: against a RUNNING broadcast (`1qxvvvdDzQlxB`,
+  @modernmarket_) the `chatnow` socket on the ancillary host connected cleanly and
+  stayed open — `WS CONNECTED`, no 404, auth + subscribe frames accepted.
+- **Real message text: not yet observed.** The one live broadcast tested had ~58
+  viewers and emitted no chat in the ~30s window before it ended. Need a live
+  broadcast with *active* chat (large account) to capture a `kind:1` text frame and
+  confirm the parser end-to-end.
 - Replay history (`POST {endpoint}/chatapi/v1/history`, body
   `{access_token,cursor,limit,since,quick_get}`) returns frames, but tested replays
-  retained only join/presence frames — **no text** — so message text could not be
-  proven from a replay.
-- The `chatnow` **WebSocket exists only on the live host**; replay hosts
-  (`chatman-replay-*`) return **404**, which the adapter treats as a fallback.
-- Therefore real text-message flow must be confirmed against a **currently-live**
-  broadcast. End-to-end wiring + graceful fallback are verified through the real server.
+  retained only join/presence frames — no text.
+- Graceful fallback to the sim is verified for every failure path (404, expired
+  broadcast, network) through the real server; the app never breaks.
+
+### Bottom line
+The route is **live and working up to an authenticated, connected chat websocket on a
+running broadcast.** The final inch — parsing a real chat line — is unproven only
+because the test room was silent. Point it at a busy live broadcast to close it.
 
 ## Reference
 
