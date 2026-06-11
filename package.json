@@ -1,0 +1,34 @@
+{
+  "name": "chax",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "concurrently -k -n wire,front -c yellow,cyan \"npm:dev:server\" \"npm:dev:client\"",
+    "demo": "concurrently -k -n wire,front -c yellow,cyan \"npm:dev:server\" \"npm:demo:client\"",
+    "dev:server": "tsx server/index.ts",
+    "dev:client": "vite",
+    "demo:client": "vite --mode demo --open",
+    "build": "tsc && vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@types/node": "^20.14.0",
+    "@types/react": "^18.3.3",
+    "@types/react-dom": "^18.3.0",
+    "@types/ws": "^8.5.10",
+    "@vitejs/plugin-react": "^4.3.1",
+    "autoprefixer": "^10.4.19",
+    "concurrently": "^9.0.0",
+    "postcss": "^8.4.38",
+    "tailwindcss": "^3.4.4",
+    "tsx": "^4.16.0",
+    "typescript": "^5.5.3",
+    "vite": "^5.3.3"
+  }
+}

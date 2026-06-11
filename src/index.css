@@ -1,0 +1,107 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  background: #0c0c0c;
+  color: #f0ebe0;
+  font-family: 'IBM Plex Mono', ui-monospace, monospace;
+  -webkit-font-smoothing: antialiased;
+}
+
+::selection {
+  background: #f0ebe0;
+  color: #0c0c0c;
+}
+
+*::-webkit-scrollbar {
+  width: 4px;
+  height: 4px;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+*::-webkit-scrollbar-thumb {
+  background: #2a2a28;
+}
+* {
+  scrollbar-width: thin;
+  scrollbar-color: #2a2a28 transparent;
+}
+
+/* ── boot sequence (≤1.2s total) ── */
+@keyframes boot-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@keyframes boot-rule {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+.boot-mast {
+  animation: boot-fade 500ms ease-out both;
+}
+.boot-rule {
+  transform-origin: left;
+  animation: boot-rule 600ms 250ms cubic-bezier(0.4, 0, 0.2, 1) both;
+}
+.boot-late {
+  animation: boot-fade 400ms 500ms ease-out both;
+}
+
+/* ── live indicator pulse (broadcast red only) ── */
+@keyframes live-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.25; }
+}
+.live-dot {
+  animation: live-pulse 1.6s ease-in-out infinite;
+}
+
+/* ── dialing status dot ── */
+@keyframes dial-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.3; }
+}
+.dial-dot {
+  animation: dial-pulse 0.9s ease-in-out infinite;
+}
+
+/* ── new message: 250ms bone left-border flash ── */
+@keyframes row-flash {
+  from { box-shadow: inset 2px 0 0 0 rgba(240, 235, 224, 0.9); }
+  to { box-shadow: inset 2px 0 0 0 rgba(240, 235, 224, 0); }
+}
+.row-flash {
+  animation: row-flash 250ms ease-out both;
+}
+
+/* ── stacked channel input reveal ── */
+@keyframes input-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.input-reveal {
+  animation: input-reveal 150ms ease-out both;
+}
+
+/* ── ticker tape ── */
+@keyframes ticker-roll {
+  from { transform: translateX(0); }
+  to { transform: translateX(-50%); }
+}
+.ticker-track {
+  animation: ticker-roll 32s linear infinite;
+}
